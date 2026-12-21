@@ -8,8 +8,8 @@
 # ran to zero and died without one word from its battery widget.
 
 . (Join-Path $PSScriptRoot '_harness.ps1')
-. (Import-WidgetFunction 'Update-FloatingBar', 'Test-BatteryRunningDown', 'Get-PillText', 'Get-PowerText',
-    'Format-Duration')
+. (Import-WidgetFunction 'Update-FloatingBar', 'Get-PowerWatch', 'Test-BatteryRunningDown', 'Get-PillText',
+    'Get-PowerText', 'Format-Duration')
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
@@ -45,13 +45,13 @@ function Reset-Pill {
     $script:lastBatteryInfo = @{}
     $script:currentDisplayColor = [System.Drawing.Color]::Green
     $script:lastPluggedState = $null
-    $script:acConnectedAt = $null
+    $script:powerWatch = $null
     $script:plugCardPending = $null
     $script:wasFullyCharged = $false
     $script:fullChargeShown = $false
     $script:wasChargingLastUpdate = $false
-    $script:lowBatShown10 = $false
-    $script:lowBatShown5 = $false
+    $script:lowBatCardRun10 = -1
+    $script:lowBatCardRun5 = -1
     $script:lowBatPulseActive = $false
     $script:lowBatBorderAlpha = 0
     $script:lowBatOpacityPulse = $false
@@ -79,6 +79,13 @@ function Send-Tick {
         PowerDrawWatts = -1.0
         PowerDrawKind  = ''
     }
+}
+
+# A held state, refreshed every 3 seconds the way the widget really does it.
+function Send-Run {
+    [OutputType([void])]
+    param([int]$From, [int]$To, [int]$Percent, [string]$State)
+    for ($s = $From; $s -le $To; $s += 3) { Send-Tick -At $s -Percent $Percent -State $State }
 }
 
 function Get-CardList {
@@ -110,8 +117,51 @@ Test-Case 'a weak charger does not mute the warnings while the battery drains' {
 
 Test-Case 'a weak charger warns when BatteryPill starts on one already draining' {
     Reset-Pill
-    Send-Tick -At 0 -Percent 8 -State 'weak'
+    Send-Run -From 0 -To 57 -Percent 8 -State 'weak'
+    Assert-Equal '' (Get-CardList) 'not until the drain has lasted'
+    Send-Run -From 60 -To 300 -Percent 8 -State 'weak'
     Assert-Equal 'Low Battery - 8%' (Get-CardList)
+}
+
+Test-Case 'one draining reading during a healthy charge is not a weak charger' {
+    Reset-Pill
+    Send-Run -From 0 -To 297 -Percent 6 -State 'charging'
+    Send-Run -From 300 -To 597 -Percent 9 -State 'charging'
+    Send-Tick -At 600 -Percent 9 -State 'weak'
+    Send-Run -From 603 -To 900 -Percent 9 -State 'charging'
+    Assert-Equal '' (Get-CardList)
+}
+
+Test-Case 'one draining reading right at launch is not a weak charger' {
+    Reset-Pill
+    Send-Tick -At 0 -Percent 9 -State 'weak'
+    Send-Run -From 3 -To 300 -Percent 9 -State 'charging'
+    Assert-Equal '' (Get-CardList)
+    Assert-Equal $false $script:lowBatPulseActive
+}
+
+Test-Case 'a weak charger that flickers to charging still warns as the battery falls' {
+    # Never a full minute of unbroken drain, but the level is going down.
+    Reset-Pill
+    $at = 0
+    foreach ($p in 13, 12, 11, 10, 9, 8, 7, 6, 5, 4) {
+        for ($i = 0; $i -lt 8; $i++) {
+            Send-Run -From $at -To ($at + 6) -Percent $p -State 'weak'
+            Send-Tick -At ($at + 9) -Percent $p -State 'charging'
+            $at += 12
+        }
+    }
+    Assert-Equal 'Low Battery - 10% | Critical Battery - 5%' (Get-CardList)
+}
+
+Test-Case 'a level wobbling by one point on a healthy charger never warns' {
+    Reset-Pill
+    for ($at = 0; $at -lt 600; $at += 12) {
+        Send-Run -From $at -To ($at + 3) -Percent 9 -State 'charging'
+        Send-Tick -At ($at + 6) -Percent 8 -State 'weak'
+        Send-Tick -At ($at + 9) -Percent 8 -State 'charging'
+    }
+    Assert-Equal '' (Get-CardList)
 }
 
 Test-Case 'plugging in at 8% is never answered with a warning card' {
@@ -151,6 +201,63 @@ Test-Case 'unplugging again starts a new cycle: the 10% card returns' {
     Send-Tick -At 3 -Percent 9 -State 'charging'
     Send-Tick -At 60 -Percent 9 -State 'battery'
     Assert-Equal 'Low Battery - 9% | Low Battery - 9%' (Get-CardList)
+}
+
+Test-Case 'unplugging after a card on the cable starts a new cycle' {
+    Reset-Pill
+    Send-Run -From 0 -To 120 -Percent 9 -State 'weak'
+    Assert-Equal 'Low Battery - 9%' (Get-CardList)
+    Send-Run -From 123 -To 600 -Percent 11 -State 'charging'
+    $script:cards = @()
+    Send-Run -From 603 -To 900 -Percent 11 -State 'battery'
+    Assert-Equal '' (Get-CardList)
+    Send-Run -From 903 -To 1200 -Percent 6 -State 'battery'
+    Assert-Equal 'Low Battery - 6%' (Get-CardList)
+    Assert-Equal 'Connect charger soon' $script:cards[0].Detail
+}
+
+Test-Case 'unplugging after both cards on the cable brings both back' {
+    Reset-Pill
+    Send-Run -From 0 -To 120 -Percent 6 -State 'weak'
+    Send-Run -From 123 -To 300 -Percent 4 -State 'weak'
+    Assert-Equal 'Low Battery - 6% | Critical Battery - 4%' (Get-CardList)
+    Send-Run -From 303 -To 600 -Percent 7 -State 'charging'
+    $script:cards = @()
+    $at = 603
+    foreach ($p in 7, 6, 5, 4, 3, 2, 1, 0) {
+        Send-Run -From $at -To ($at + 57) -Percent $p -State 'battery'
+        $at += 60
+    }
+    Assert-Equal 'Low Battery - 7% | Critical Battery - 5%' (Get-CardList)
+}
+
+Test-Case 'a loose cable shows each card once, not on every reconnect' {
+    foreach ($onCable in 'weak', 'charging') {
+        Reset-Pill
+        Send-Run -From 0 -To 120 -Percent 9 -State $onCable
+        for ($at = 123; $at -lt 600; $at += 18) {
+            Send-Run -From $at -To ($at + 6) -Percent 9 -State 'battery'
+            Send-Run -From ($at + 9) -To ($at + 15) -Percent 9 -State $onCable
+        }
+        Send-Run -From 603 -To 900 -Percent 9 -State $onCable
+        Assert-Equal 'Low Battery - 9%' (Get-CardList) $onCable
+    }
+}
+
+Test-Case 'a brief reconnect on battery does not repeat the card afterwards' {
+    Reset-Pill
+    Send-Run -From 0 -To 60 -Percent 9 -State 'battery'
+    Send-Run -From 63 -To 69 -Percent 9 -State 'charging'
+    Send-Run -From 72 -To 600 -Percent 9 -State 'battery'
+    Assert-Equal 'Low Battery - 9%' (Get-CardList)
+}
+
+Test-Case 'a clock set back mid-cycle does not repeat cards' {
+    Reset-Pill
+    Send-Run -From 7200 -To 7320 -Percent 9 -State 'weak'
+    Send-Run -From 3600 -To 3900 -Percent 9 -State 'weak'
+    Send-Run -From 3903 -To 4200 -Percent 9 -State 'battery'
+    Assert-Equal 'Low Battery - 9% | Low Battery - 9%' (Get-CardList) 'one on the cable, one unplugged'
 }
 
 if ($null -ne $script:floatingBar) { $script:floatingBar.Dispose() }
