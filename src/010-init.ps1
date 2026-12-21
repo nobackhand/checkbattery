@@ -391,6 +391,12 @@ public static class BatteryQuery {
     // Capacities change over months, not seconds: cached, not queried per tick
     private static System.Collections.Hashtable _caps;
     private static DateTime _capsAt;
+    // How many batteries the last reading saw. One coming or going makes the
+    // cached capacities somebody else's.
+    private static int _packCount;
+    private static System.Collections.ArrayList _packCaps;
+    private static string _packCapsKey;
+    private static DateTime _packCapsAt;
 
     // The latest finished reading, or null when there is none fresh enough to
     // trust (a WMI call can hang - a reading older than a minute is stale,
@@ -450,21 +456,22 @@ public static class BatteryQuery {
     public static System.Collections.Hashtable Read() {
         System.Collections.Hashtable h = new System.Collections.Hashtable();
         h["Found"] = false;
-        try {
-            using (System.Management.ManagementObjectSearcher s = new System.Management.ManagementObjectSearcher("root\\CIMV2", "SELECT * FROM Win32_Battery", Opts()))
-            using (System.Management.ManagementObjectCollection all = s.Get()) {
-                foreach (System.Management.ManagementBaseObject o in all) {
-                    h["Found"] = true;
-                    foreach (string p in new string[] { "EstimatedChargeRemaining", "BatteryStatus", "DesignCapacity", "FullChargeCapacity", "EstimatedRunTime", "TimeToFullCharge" }) {
-                        h[p] = o[p];
-                    }
-                    break;   // first pack, as before (dual-battery laptops)
-                }
-            }
-        } catch {
+        System.Collections.ArrayList win = Instances("root\\CIMV2", "Win32_Battery", "EstimatedChargeRemaining, BatteryStatus, DesignCapacity, FullChargeCapacity, EstimatedRunTime, TimeToFullCharge");
+        if (win.Count != _packCount) {
+            _packCount = win.Count;
+            _caps = null;
+            _packCaps = null;
+        }
+        if (win.Count == 0) return h;
+        h["Found"] = true;
+        // Two batteries (older ThinkPads, Surface Book): hand over every pack
+        // and let Join-BatteryPacks (020) add them up. Reading only the first
+        // called a laptop "Critical" when one of its packs was empty.
+        if (win.Count > 1) {
+            h["Packs"] = Packs(win);
             return h;
         }
-        if (!(bool)h["Found"]) return h;
+        foreach (System.Collections.DictionaryEntry e in (System.Collections.Hashtable)win[0]) h[e.Key] = e.Value;
         System.Collections.Hashtable caps = Capacities();
         // A battery that reports RELATIVE units (BATTERY_CAPACITY_RELATIVE)
         // has no mW/mWh to offer - leave rates and capacities unfilled
@@ -475,6 +482,45 @@ public static class BatteryQuery {
         if (IsEmpty(h["FullChargeCapacity"])) h["FullChargeCapacity"] = caps["FullChargedCapacity"];
         if (IsEmpty(h["DesignCapacity"])) h["DesignCapacity"] = caps["DesignedCapacity"];
         return h;
+    }
+    // One row per pack, from root\WMI: that is the only place with the charge
+    // each pack holds in mWh, which is what makes two packs addable. The
+    // classes are matched by InstanceName - nothing promises they list the
+    // packs in the same order.
+    static System.Collections.ArrayList Packs(System.Collections.ArrayList win) {
+        System.Collections.ArrayList now = Instances("root\\WMI", "BatteryStatus", "InstanceName, Tag, RemainingCapacity, DischargeRate, ChargeRate, Charging, Discharging, PowerOnline");
+        // A pack missing here must not vanish from the total (the one left
+        // could be the empty one): fall back to what Win32_Battery knows
+        if (now.Count < win.Count) return win;
+        // The driver gives a pack a new Tag each time one is inserted, so a
+        // different pack in the same slot re-reads the capacities too
+        string key = "";
+        foreach (System.Collections.Hashtable p in now) key += p["InstanceName"] + "|" + p["Tag"] + ";";
+        // A local copy: Refresh can run a second reading beside this one
+        System.Collections.ArrayList caps = _packCaps;
+        if (caps == null || _packCapsKey != key || (DateTime.UtcNow - _packCapsAt).TotalMinutes >= 10) {
+            caps = Instances("root\\WMI", "BatteryFullChargedCapacity", "InstanceName, FullChargedCapacity");
+            caps.AddRange(Instances("root\\WMI", "BatteryStaticData", "InstanceName, DesignedCapacity, Capabilities"));
+            _packCaps = caps;
+            _packCapsKey = key;
+            _packCapsAt = DateTime.UtcNow;
+        }
+        bool allFull = true;
+        foreach (System.Collections.Hashtable w in win) {
+            if (Convert.ToString(w["BatteryStatus"]) != "3") allFull = false;
+        }
+        foreach (System.Collections.Hashtable p in now) {
+            p["Relative"] = false;
+            // Windows' own "Fully Charged", which root\WMI has no flag for
+            if (allFull) p["BatteryStatus"] = 3;
+            foreach (System.Collections.Hashtable c in caps) {
+                if (!object.Equals(c["InstanceName"], p["InstanceName"])) continue;
+                if (c["FullChargedCapacity"] != null) p["FullChargeCapacity"] = c["FullChargedCapacity"];
+                if (c["DesignedCapacity"] != null) p["DesignCapacity"] = c["DesignedCapacity"];
+                try { if (c["Capabilities"] != null && (Convert.ToUInt32(c["Capabilities"]) & 0x40000000u) != 0) p["Relative"] = true; } catch { }
+            }
+        }
+        return now;
     }
     static System.Collections.Hashtable Capacities() {
         System.Collections.Hashtable c = _caps;
@@ -493,6 +539,20 @@ public static class BatteryQuery {
     static bool IsEmpty(object v) {
         if (v == null) return true;
         try { return Convert.ToDouble(v) <= 0; } catch { return true; }
+    }
+    static System.Collections.ArrayList Instances(string ns, string cls, string props) {
+        System.Collections.ArrayList r = new System.Collections.ArrayList();
+        try {
+            using (System.Management.ManagementObjectSearcher s = new System.Management.ManagementObjectSearcher(ns, "SELECT * FROM " + cls, Opts()))
+            using (System.Management.ManagementObjectCollection all = s.Get()) {
+                foreach (System.Management.ManagementBaseObject o in all) {
+                    System.Collections.Hashtable row = new System.Collections.Hashtable();
+                    foreach (string p in props.Split(',')) { row[p.Trim()] = o[p.Trim()]; }
+                    r.Add(row);
+                }
+            }
+        } catch { }
+        return r;
     }
     static System.Collections.Hashtable FirstInstance(string cls, string props) {
         System.Collections.Hashtable r = new System.Collections.Hashtable();
@@ -855,6 +915,7 @@ $script:lastValidRateTime = $null  # Timestamp when lastValidRate was set (for s
 $script:rateHistory = New-Object System.Collections.ArrayList  # Last 10 raw rates (for adaptive alpha)
 $script:lastCapacityCheck = $null  # @{ Time; Capacity } for capacity-derived rate cross-validation
 $script:capacityRateMismatchCount = 0  # Consecutive divergence count for cross-validation
+$script:lastPackCount = 0      # Batteries in the last reading (a pack pulled or added is not a drain)
 
 # --- Battery history for sparkline (last 2 hours) ---
 $script:batteryHistory = New-Object System.Collections.ArrayList

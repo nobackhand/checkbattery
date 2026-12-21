@@ -45,11 +45,26 @@ function Read-DeviceNumber {
 }
 
 # --- Query battery data from WMI (primary source) ---
-# A dual-battery laptop returns an ARRAY here; member access on it yields arrays
-# that used to crash every [int] cast below, so take the first pack (an empty
-# array pipes to $null, preserving the no-battery path).
+# A two-battery laptop returns several packs. Win32_Battery cannot add them up
+# (it has no mWh on most machines), and the first one alone called a laptop with
+# one empty pack "Critical" - so only the charging state is taken from the packs,
+# and the percent and time from .NET below, which covers the whole laptop.
 try {
-    $wmiBattery = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop) | Select-Object -First 1
+    $packs = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop)
+    $wmiBattery = $packs | Select-Object -First 1
+    if ($packs.Count -gt 1) {
+        $codes = @($packs | ForEach-Object { Read-DeviceNumber -Raw $_.BatteryStatus -Min 1 -Max 11 })
+        $code = if (@($codes | Where-Object { $_ -in @(6, 7, 8, 9) }).Count -gt 0) { 6 }
+        elseif (@($codes | Where-Object { $_ -ne 3 }).Count -eq 0) { 3 }
+        elseif (@($codes | Where-Object { $_ -in @(2, 3, 11) }).Count -gt 0) { 2 }
+        else { 1 }
+        $wmiBattery = [pscustomobject]@{
+            EstimatedChargeRemaining = $null
+            BatteryStatus            = $code
+            EstimatedRunTime         = $null
+            TimeToFullCharge         = $null
+        }
+    }
 } catch {
     Write-Verbose "WMI query failed: $_"
     $wmiBattery = $null
