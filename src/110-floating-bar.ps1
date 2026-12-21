@@ -412,6 +412,7 @@ function New-FloatingBar {
     # Plug/unplug flash state
     $script:flashAlpha = 0
     $script:lastPluggedState = $null
+    $script:acConnectedAt = $null   # set when the cable goes in while running
 
     # Low battery warning state
     $script:lowBatPulseActive = $false
@@ -2162,9 +2163,31 @@ function Get-PillText {
     }
 }
 
+function Test-BatteryRunningDown {
+    [OutputType([bool])]
+    param(
+        [hashtable]$BatteryInfo,
+        # When the cable went in; $null = before BatteryPill started
+        [AllowNull()][Nullable[datetime]]$AcConnectedAt,
+        [datetime]$Now
+    )
+    # Should the low-battery warnings be on duty? Unplugged: yes. Plugged in:
+    # only when the pack is draining anyway - "plugged in" comes from the
+    # power line alone, and an underpowered charger or dock under load holds
+    # it Online all the way down to 0%.
+    if ($BatteryInfo.IsCharging -or $BatteryInfo.IsFullyCharged) { return $false }
+    if (-not $BatteryInfo.IsPluggedIn) { return $true }
+    if ($BatteryInfo.DischargeRate -le 0) { return $false }
+    # The rate lags the cable (WMI polls behind .NET, and firmware takes a
+    # while to start charging), so a drain only counts after a minute on AC:
+    # plugging in at 8% must not be answered with a low-battery card.
+    if ($null -eq $AcConnectedAt) { return $true }
+    return ([math]::Abs(($Now - [datetime]$AcConnectedAt).TotalSeconds) -ge 60)
+}
+
 function Update-FloatingBar {
     [OutputType([void])]
-    param([hashtable]$BatteryInfo)
+    param([hashtable]$BatteryInfo, [datetime]$Now = (Get-Date))
 
     if ($null -eq $script:floatingBar -or $script:floatingBar.IsDisposed) { return }
 
@@ -2205,7 +2228,10 @@ function Update-FloatingBar {
     $script:barAccentColor = $script:currentDisplayColor
 
     # Plug/unplug flash — detect AC state change
+    $acJustConnected = $false
     if ($null -ne $script:lastPluggedState -and $script:lastPluggedState -ne $BatteryInfo.IsPluggedIn) {
+        $acJustConnected = [bool]$BatteryInfo.IsPluggedIn
+        $script:acConnectedAt = if ($acJustConnected) { $Now } else { $null }
         if ($script:animOK) { $script:flashAlpha = 180 }  # Start flash (decorative)
         if ($BatteryInfo.IsPluggedIn -and -not $BatteryInfo.NoBattery) {
             # Plug-in moment: the bolt pop + flash carry the "yes, it's
@@ -2249,10 +2275,14 @@ function Update-FloatingBar {
     if (-not $BatteryInfo.IsPluggedIn) { $script:fullChargeShown = $false }
 
     # Low battery warning logic — show once per threshold per discharge cycle
-    if ($BatteryInfo.IsPluggedIn -or $BatteryInfo.IsCharging) {
-        # Reset warning flags when plugged in
-        $script:lowBatShown10 = $false
-        $script:lowBatShown5 = $false
+    if (-not (Test-BatteryRunningDown -BatteryInfo $BatteryInfo -AcConnectedAt $script:acConnectedAt -Now $Now)) {
+        # Plugging in ends the cycle. While the cable STAYS in, a card re-arms
+        # only once the charge has climbed clear of its threshold: a charger
+        # near break-even flips between charging and draining every few
+        # seconds, and would otherwise repeat the card on every flip.
+        $newCycle = $acJustConnected -or -not $BatteryInfo.IsPluggedIn
+        if ($newCycle -or $BatteryInfo.Percent -gt 12) { $script:lowBatShown10 = $false }
+        if ($newCycle -or $BatteryInfo.Percent -gt 7) { $script:lowBatShown5 = $false }
         $script:lowBatPulseActive = $false
         $script:lowBatBorderAlpha = 0
         if ($script:lowBatOpacityPulse) {
@@ -2295,7 +2325,8 @@ function Update-FloatingBar {
             $script:lowBatOpacityPulse = $true
             if (-not $script:lowBatShown10) {
                 $script:lowBatShown10 = $true
-                Show-BatteryNotification -Message "Low Battery - $pct%" -SubMessage "Connect charger soon"
+                $advice = if ($BatteryInfo.IsPluggedIn) { "Your charger isn't keeping up" } else { "Connect charger soon" }
+                Show-BatteryNotification -Message "Low Battery - $pct%" -SubMessage $advice
             }
         }
         # 5% and below — critical notification. `-ge 0`, not `-gt 0`: a battery
@@ -2307,7 +2338,8 @@ function Update-FloatingBar {
             $script:lowBatOpacityPulse = $true
             if (-not $script:lowBatShown5) {
                 $script:lowBatShown5 = $true
-                $timeLeft = if ($BatteryInfo.TimeMinutes -gt 0) { "$($BatteryInfo.TimeMinutes) min remaining" } else { "Very low battery" }
+                $timeLeft = if ($BatteryInfo.IsPluggedIn) { "Your charger isn't keeping up" }
+                elseif ($BatteryInfo.TimeMinutes -gt 0) { "$($BatteryInfo.TimeMinutes) min remaining" } else { "Very low battery" }
                 Show-BatteryNotification -Message "Critical Battery - $pct%" -SubMessage $timeLeft
             }
         }
