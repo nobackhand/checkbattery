@@ -1316,8 +1316,13 @@ function Get-TimeSentence {
     [OutputType([string])]
     param([hashtable]$BatteryInfo)
     # The one wording of the popup's time line (builder + live refresh):
-    # "3h 8m left - 6:42 PM" / "1h 3m to full - 5:10 PM" / "Fully charged"
+    # "3h 8m left - 6:42 PM" / "1h 3m to full - 5:10 PM" / "Fully charged" /
+    # "Not charging" (plugged in, holding at a charge limit)
     if ($BatteryInfo.IsFullyCharged) { return "Fully charged" }
+    # Holding at a charge limit: no estimate is ever coming, so the
+    # "Estimating..." placeholder below would sit there (and keep its 30fps
+    # pulse running) for as long as the laptop stays on the cable.
+    if ($BatteryInfo.StatusText -eq 'Plugged In') { return "Not charging" }
     if ($BatteryInfo.TimeMinutes -gt 0) {
         $dur = Format-Duration -Minutes $BatteryInfo.TimeMinutes
         $suffix = if ($BatteryInfo.IsCharging) { "to full" } else { "left" }
@@ -1327,6 +1332,15 @@ function Get-TimeSentence {
         return "$dur $suffix"
     }
     return "Estimating..."
+}
+
+function Get-FullChargeDetail {
+    [OutputType([string])]
+    param([int]$Percent)
+    # Firmware with a charge limit reports "Fully Charged" AT the limit, so the
+    # card quotes the reading - it used to announce 100% on a pack at 60%.
+    if ($Percent -lt 0) { return "Free to unplug" }
+    return "Battery at $Percent% - free to unplug"
 }
 
 function Get-HeroPercentColor {
@@ -2242,7 +2256,7 @@ function Update-FloatingBar {
         -not $script:fullChargeShown) {
         $script:fullChargeShown = $true
         if ($script:animOK) { $script:shimmerStart = Get-Date; Update-PulseTimerState }
-        Show-BatteryNotification -Message "Fully charged" -SubMessage "Battery at 100% - free to unplug" `
+        Show-BatteryNotification -Message "Fully charged" -SubMessage (Get-FullChargeDetail -Percent $BatteryInfo.Percent) `
             -Accent ([System.Drawing.Color]::FromArgb(45, 212, 100)) -HoldSeconds 6
     }
     $script:wasFullyCharged = $BatteryInfo.IsFullyCharged

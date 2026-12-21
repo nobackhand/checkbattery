@@ -306,6 +306,27 @@ Test-Case 'status 2 at a charge cap (no .NET Charging flag) is plugged in, not c
     Assert-Equal 'Plugged In' $i.StatusText
 }
 
+Test-Case 'holding at a charge limit offers no time estimate at all' {
+    # No estimate is coming, so nothing may promise one: the tray tooltip read
+    # "80% - Plugged In | Estimating..." for as long as the cable stayed in.
+    $i = Invoke-Battery -Wmi (New-FakeBattery -EstimatedChargeRemaining 80 -BatteryStatus 2 -DischargeRate 0 -EstimatedRunTime 71582788) `
+        -Power (New-FakePowerStatus -BatteryChargeStatus 1 -PowerLineStatus 'Online')
+    Assert-Equal 'N/A (plugged in)' $i.TimeString
+    # ...and firmware that still quotes a runtime on AC is not believed either
+    $i = Invoke-Battery -Wmi (New-FakeBattery -EstimatedChargeRemaining 80 -BatteryStatus 2 -DischargeRate 0 -EstimatedRunTime 210) `
+        -Power (New-FakePowerStatus -BatteryChargeStatus 1 -PowerLineStatus 'Online')
+    Assert-Equal (-1) $i.TimeMinutes
+    Assert-Equal '' $i.ETA
+    Assert-Equal 'N/A (plugged in)' $i.TimeString
+}
+
+Test-Case 'plugged in but DRAINING keeps its time left' {
+    $i = Invoke-Battery -Wmi (New-FakeBattery -EstimatedChargeRemaining 40 -BatteryStatus 2 -DischargeRate 12000) `
+        -Power (New-FakePowerStatus -BatteryChargeStatus 1 -PowerLineStatus 'Online')
+    Assert-Equal 'Discharging' $i.StatusText
+    Assert-True ($i.TimeMinutes -gt 0) "TimeMinutes $($i.TimeMinutes)"
+}
+
 Test-Case 'status 2 while .NET says Charging is still charging' {
     $i = Invoke-Battery -Wmi (New-FakeBattery -EstimatedChargeRemaining 55 -BatteryStatus 2 -DischargeRate 0) `
         -Power (New-FakePowerStatus -BatteryChargeStatus 8 -PowerLineStatus 'Online')

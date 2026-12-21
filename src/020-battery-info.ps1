@@ -428,6 +428,13 @@ function Get-BatteryInfo {
 
     if ($info.IsFullyCharged) {
         $info.TimeString = "N/A (plugged in)"
+    } elseif ($info.StatusText -eq "Plugged In") {
+        # Holding at a charge limit: nothing is filling or draining, so there
+        # is no time to report - not a pending one, and not the runtime some
+        # firmware (or the 60s held rate) still offers on AC.
+        $info.TimeMinutes = -1
+        $info.TimeString = "N/A (plugged in)"
+        $info.ETA = ""
     }
 
     # Elapsed time tracking
