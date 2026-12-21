@@ -700,8 +700,8 @@ $script:mainForm.Add_FormClosing({
         }
     })
 
-# Self-heal a startup shortcut orphaned by an update (the app ships as
-# BatteryPill-<version>.exe, so yesterday's target is gone after upgrading).
+# Self-heal a startup shortcut an update left behind: its target is gone, or
+# is an older BatteryPill than this one.
 # Silent by design: it restores what the user already asked for.
 try { $null = Repair-AutoStartShortcut } catch {}
 

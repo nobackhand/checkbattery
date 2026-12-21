@@ -71,6 +71,21 @@ function Get-AutoStartEnabled {
     return (Test-Path -LiteralPath $target)
 }
 
+function Get-BatteryPillExeVersion {
+    [OutputType([version])]
+    param([string]$Path)
+    # The version stamped into a BatteryPill exe, or $null when the file is
+    # missing, is not one of ours, or carries no version. "Battery Widget" is
+    # the title early releases (v1.1.0 and before) shipped under.
+    try {
+        $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+        if ($info.FileDescription -notin @('BatteryPill', 'Battery Widget')) { return $null }
+        return [version]$info.FileVersion
+    } catch {
+        return $null
+    }
+}
+
 function Repair-AutoStartShortcut {
     [OutputType([bool])]
     param(
@@ -79,16 +94,25 @@ function Repair-AutoStartShortcut {
         # Exe to point at. Defaults to the running one; tests override it.
         [string]$ExePath = ''
     )
-    # Self-heal a shortcut whose target no longer exists - the update case.
-    # Deliberately narrow: only a MISSING target is repaired, never one that
-    # merely differs, so running an older build on purpose does not silently
-    # re-point the user's shortcut. Returns $true if a repair was made.
+    # Self-heal a shortcut an update left behind. Two cases: the target is
+    # gone, or it is an OLDER BatteryPill than the one running. The website
+    # serves a single file name, so a new download usually lands beside the
+    # old exe ("BatteryPill (1).exe") rather than replacing it, and every
+    # sign-in went on starting the old version.
+    # Forward only: running an older build on purpose does not re-point the
+    # shortcut, and a target we cannot identify is left alone. Returns $true
+    # if a repair was made.
     if (-not $ShortcutPath) { $ShortcutPath = Get-StartupShortcutPath }
     $target = Get-AutoStartTarget -ShortcutPath $ShortcutPath
     if (-not $target) { return $false }
-    if (Test-Path -LiteralPath $target) { return $false }
     if (-not $ExePath) { $ExePath = Get-ExePath }
     if ($null -eq $ExePath -or -not $ExePath) { return $false }
+    if (Test-Path -LiteralPath $target) {
+        $targetVersion = Get-BatteryPillExeVersion -Path $target
+        $runningVersion = Get-BatteryPillExeVersion -Path $ExePath
+        if ($null -eq $targetVersion -or $null -eq $runningVersion) { return $false }
+        if ($runningVersion -le $targetVersion) { return $false }
+    }
     try {
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($ShortcutPath)
