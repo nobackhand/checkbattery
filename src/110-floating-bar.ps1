@@ -412,14 +412,16 @@ function New-FloatingBar {
     # Plug/unplug flash state
     $script:flashAlpha = 0
     $script:lastPluggedState = $null
+    $script:powerWatch = $null   # cable and drain history, see Get-PowerWatch
 
     # Low battery warning state
     $script:lowBatPulseActive = $false
     $script:lowBatBorderAlpha = 0
     $script:lowBatBorderDir = 1
     $script:lowBatOpacityPulse = $false
-    $script:lowBatShown10 = $false
-    $script:lowBatShown5 = $false
+    # Which power run (Get-PowerWatch) each card last fired in; -1 = ready to fire
+    $script:lowBatCardRun10 = -1
+    $script:lowBatCardRun5 = -1
 
     # Cached GDI objects for paint handler (avoid per-frame allocation)
     Initialize-PillBrushes
@@ -2176,9 +2178,90 @@ function Get-PillText {
     }
 }
 
+function Get-PowerWatch {
+    [OutputType([hashtable])]
+    param(
+        # The previous tick's result; $null on the first reading
+        [AllowNull()][hashtable]$Previous,
+        [hashtable]$BatteryInfo,
+        [datetime]$Now
+    )
+    # What one reading can't say: whether a cable change or a drain has LASTED.
+    #
+    # A "run" is an unbroken stretch on one side of the cable. A warning cycle
+    # starts with a run that outlasts a loose cable (30s) on the other side
+    # from the last one that did - so replugging mid-wiggle is still the same
+    # cycle. Runs are numbered, not compared by time: a clock set back must
+    # not make every card look unshown.
+    #
+    # Elapsed times take Abs for the same reason: a clock set back an hour
+    # must not hold the warnings off for an hour.
+    $plugged = [bool]$BatteryInfo.IsPluggedIn
+    $pct = [int]$BatteryInfo.Percent
+    if ($null -eq $Previous) {
+        $watch = @{
+            Plugged = $plugged; Run = 0; RunSince = $Now
+            SettledPlugged = $plugged; CycleRun = 0
+            DrainSince = $null; LastPercent = $pct; HighPercent = $pct
+        }
+    } else {
+        $watch = $Previous.Clone()
+        # Before the switch below, so a long run still counts when it ends
+        if ($watch.Plugged -ne $watch.SettledPlugged -and
+            [math]::Abs(($Now - $watch.RunSince).TotalSeconds) -ge 30) {
+            $watch.SettledPlugged = $watch.Plugged
+            $watch.CycleRun = $watch.Run
+        }
+        if ($plugged -ne $watch.Plugged) {
+            $watch.Plugged = $plugged
+            $watch.Run++
+            $watch.RunSince = $Now
+            $watch.DrainSince = $null
+            $watch.LastPercent = $pct
+            $watch.HighPercent = $pct
+        }
+    }
+
+    # HighPercent is the level the battery last climbed to in this run, so
+    # HighPercent - Percent is how far it has fallen since. -1 = no reading.
+    if ($pct -ge 0) {
+        if ($watch.LastPercent -lt 0 -or $pct -gt $watch.LastPercent) { $watch.HighPercent = $pct }
+        $watch.LastPercent = $pct
+    }
+
+    $draining = -not $BatteryInfo.IsCharging -and -not $BatteryInfo.IsFullyCharged -and $BatteryInfo.DischargeRate -gt 0
+    if (-not $draining) {
+        $watch.DrainSince = $null
+    } elseif ($null -eq $watch.DrainSince) {
+        $watch.DrainSince = $Now
+    }
+    return $watch
+}
+
+function Test-BatteryRunningDown {
+    [OutputType([bool])]
+    param([hashtable]$BatteryInfo, [hashtable]$Watch, [datetime]$Now)
+    # Should the low-battery warnings be on duty? Unplugged: yes. Plugged in:
+    # only when the pack is draining anyway - "plugged in" comes from the
+    # power line alone, and an underpowered charger or dock under load holds
+    # it Online all the way down to 0%.
+    if ($BatteryInfo.IsCharging -or $BatteryInfo.IsFullyCharged) { return $false }
+    if (-not $BatteryInfo.IsPluggedIn) { return $true }
+    if ($null -eq $Watch.DrainSince) { return $false }
+    # One draining reading on the cable proves nothing: the rate lags the
+    # plug (WMI polls behind .NET, and firmware takes a while to start
+    # charging), and a healthy charge can blip. So nothing counts in the first
+    # minute, and then the drain must either have lasted a minute or have cost
+    # 2 points of charge - a weak charger that keeps flickering to "charging"
+    # never drains for an unbroken minute, but its level still falls.
+    if ([math]::Abs(($Now - $Watch.RunSince).TotalSeconds) -lt 60) { return $false }
+    if ([math]::Abs(($Now - $Watch.DrainSince).TotalSeconds) -ge 60) { return $true }
+    return ($BatteryInfo.Percent -ge 0 -and ($Watch.HighPercent - $BatteryInfo.Percent) -ge 2)
+}
+
 function Update-FloatingBar {
     [OutputType([void])]
-    param([hashtable]$BatteryInfo)
+    param([hashtable]$BatteryInfo, [datetime]$Now = (Get-Date))
 
     if ($null -eq $script:floatingBar -or $script:floatingBar.IsDisposed) { return }
 
@@ -2262,11 +2345,18 @@ function Update-FloatingBar {
     $script:wasFullyCharged = $BatteryInfo.IsFullyCharged
     if (-not $BatteryInfo.IsPluggedIn) { $script:fullChargeShown = $false }
 
-    # Low battery warning logic — show once per threshold per discharge cycle
-    if ($BatteryInfo.IsPluggedIn -or $BatteryInfo.IsCharging) {
-        # Reset warning flags when plugged in
-        $script:lowBatShown10 = $false
-        $script:lowBatShown5 = $false
+    # Low battery warning logic — show once per threshold per warning cycle.
+    # A card that fired before the current cycle began is ready to fire again.
+    $script:powerWatch = Get-PowerWatch -Previous $script:powerWatch -BatteryInfo $BatteryInfo -Now $Now
+    if ($script:lowBatCardRun10 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun10 = -1 }
+    if ($script:lowBatCardRun5 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun5 = -1 }
+    if (-not (Test-BatteryRunningDown -BatteryInfo $BatteryInfo -Watch $script:powerWatch -Now $Now)) {
+        # Within a cycle a card re-arms only once the charge has climbed clear
+        # of its threshold: a charger near break-even flips between charging
+        # and draining every few seconds, and would otherwise repeat the card
+        # on every flip.
+        if ($BatteryInfo.Percent -gt 12) { $script:lowBatCardRun10 = -1 }
+        if ($BatteryInfo.Percent -gt 7) { $script:lowBatCardRun5 = -1 }
         $script:lowBatPulseActive = $false
         $script:lowBatBorderAlpha = 0
         if ($script:lowBatOpacityPulse) {
@@ -2307,9 +2397,10 @@ function Update-FloatingBar {
         if ($pct -le 10 -and $pct -gt 5) {
             $script:lowBatPulseActive = $true
             $script:lowBatOpacityPulse = $true
-            if (-not $script:lowBatShown10) {
-                $script:lowBatShown10 = $true
-                Show-BatteryNotification -Message "Low Battery - $pct%" -SubMessage "Connect charger soon"
+            if ($script:lowBatCardRun10 -lt 0) {
+                $script:lowBatCardRun10 = $script:powerWatch.Run
+                $advice = if ($BatteryInfo.IsPluggedIn) { "Your charger isn't keeping up" } else { "Connect charger soon" }
+                Show-BatteryNotification -Message "Low Battery - $pct%" -SubMessage $advice
             }
         }
         # 5% and below — critical notification. `-ge 0`, not `-gt 0`: a battery
@@ -2319,9 +2410,10 @@ function Update-FloatingBar {
         if ($pct -le 5 -and $pct -ge 0) {
             $script:lowBatPulseActive = $true
             $script:lowBatOpacityPulse = $true
-            if (-not $script:lowBatShown5) {
-                $script:lowBatShown5 = $true
-                $timeLeft = if ($BatteryInfo.TimeMinutes -gt 0) { "$($BatteryInfo.TimeMinutes) min remaining" } else { "Very low battery" }
+            if ($script:lowBatCardRun5 -lt 0) {
+                $script:lowBatCardRun5 = $script:powerWatch.Run
+                $timeLeft = if ($BatteryInfo.IsPluggedIn) { "Your charger isn't keeping up" }
+                elseif ($BatteryInfo.TimeMinutes -gt 0) { "$($BatteryInfo.TimeMinutes) min remaining" } else { "Very low battery" }
                 Show-BatteryNotification -Message "Critical Battery - $pct%" -SubMessage $timeLeft
             }
         }
