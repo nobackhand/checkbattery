@@ -38,7 +38,7 @@ function Reset-Pill {
     param()
     if ($null -ne $script:floatingBar) { $script:floatingBar.Dispose() }
     $script:floatingBar = New-Object System.Windows.Forms.Form   # never shown
-    $script:config = @{ DisplayMode = 'time'; Opacity = 0.85 }
+    $script:config = @{ DisplayMode = 'time'; Opacity = 0.85; RefreshInterval = 3000 }
     $script:cards = @()
     $script:animOK = $true
     $script:prevDisplayText = ''
@@ -105,8 +105,8 @@ Test-Case 'on battery: one card at 10%, one at 5% (the control case)' {
 Test-Case 'a weak charger does not mute the warnings while the battery drains' {
     Reset-Pill
     Send-Tick -At 0 -Percent 14 -State 'battery'
-    Send-Tick -At 3 -Percent 14 -State 'weak'
-    Send-Tick -At 600 -Percent 10 -State 'weak'
+    Send-Run -From 3 -To 597 -Percent 14 -State 'weak'
+    Send-Run -From 600 -To 1197 -Percent 10 -State 'weak'
     Assert-Equal $true $script:lowBatPulseActive
     Send-Tick -At 1200 -Percent 5 -State 'weak'
     Assert-Equal 'Low Battery - 10% | Critical Battery - 5%' (Get-CardList)
@@ -179,8 +179,8 @@ Test-Case 'plugging in at 8% is never answered with a warning card' {
 
 Test-Case 'a charger hovering at break-even warns once, not on every wobble' {
     Reset-Pill
-    Send-Tick -At 0 -Percent 14 -State 'weak'
-    for ($s = 100; $s -lt 160; $s += 6) {
+    Send-Run -From 0 -To 99 -Percent 14 -State 'weak'
+    for ($s = 102; $s -lt 160; $s += 6) {
         Send-Tick -At $s -Percent 9 -State 'weak'
         Send-Tick -At ($s + 3) -Percent 9 -State 'charging'
     }
@@ -258,6 +258,62 @@ Test-Case 'a clock set back mid-cycle does not repeat cards' {
     Send-Run -From 3600 -To 3900 -Percent 9 -State 'weak'
     Send-Run -From 3903 -To 4200 -Percent 9 -State 'battery'
     Assert-Equal 'Low Battery - 9% | Low Battery - 9%' (Get-CardList) 'one on the cable, one unplugged'
+}
+
+# ---- Sleep: no refreshes happen, so nothing was watched ----
+
+Test-Case 'plugged in at 8%, asleep for two hours: waking up is not a weak charger' {
+    # The last reading before sleep, and the first after it, still say draining
+    Reset-Pill
+    Send-Tick -At 0 -Percent 8 -State 'battery'
+    $script:cards = @()
+    Send-Run -From 3 -To 9 -Percent 8 -State 'weak'
+    Send-Tick -At 7209 -Percent 8 -State 'weak'
+    Assert-Equal '' (Get-CardList) 'the two hours asleep are not two hours of draining'
+    Assert-Equal $false $script:lowBatPulseActive
+    Send-Run -From 7212 -To 7500 -Percent 99 -State 'charging'
+    Assert-Equal '' (Get-CardList)
+}
+
+Test-Case 'charge lost while asleep does not turn one draining reading into a warning' {
+    Reset-Pill
+    Send-Run -From 0 -To 300 -Percent 12 -State 'charging'
+    Send-Tick -At 7500 -Percent 9 -State 'weak'
+    Send-Run -From 7503 -To 7800 -Percent 9 -State 'charging'
+    Assert-Equal '' (Get-CardList)
+}
+
+Test-Case 'a real weak charger still warns after waking, once the drain has lasted' {
+    Reset-Pill
+    Send-Run -From 0 -To 9 -Percent 8 -State 'weak'
+    Send-Run -From 7209 -To 7266 -Percent 8 -State 'weak'
+    Assert-Equal '' (Get-CardList)
+    Send-Run -From 7269 -To 7500 -Percent 8 -State 'weak'
+    Assert-Equal 'Low Battery - 8%' (Get-CardList)
+    Assert-True ($script:cards[0].Detail -match 'keeping up') $script:cards[0].Detail
+}
+
+Test-Case 'unplugged and low on waking: the card does not wait' {
+    Reset-Pill
+    Send-Run -From 0 -To 60 -Percent 14 -State 'battery'
+    Send-Tick -At 7260 -Percent 9 -State 'battery'
+    Assert-Equal 'Low Battery - 9%' (Get-CardList)
+}
+
+Test-Case 'charged while asleep: the cards are ready again for the next drain' {
+    Reset-Pill
+    Send-Run -From 0 -To 60 -Percent 9 -State 'battery'
+    Send-Tick -At 63 -Percent 9 -State 'charging'
+    Send-Run -From 7263 -To 7300 -Percent 60 -State 'battery'
+    Send-Tick -At 7302 -Percent 9 -State 'battery'
+    Assert-Equal 'Low Battery - 9% | Low Battery - 9%' (Get-CardList)
+}
+
+Test-Case 'the slowest refresh setting is not mistaken for sleep' {
+    Reset-Pill
+    $script:config.RefreshInterval = 60000
+    foreach ($s in 0, 60, 120, 180) { Send-Tick -At $s -Percent 8 -State 'weak' }
+    Assert-Equal 'Low Battery - 8%' (Get-CardList)
 }
 
 if ($null -ne $script:floatingBar) { $script:floatingBar.Dispose() }

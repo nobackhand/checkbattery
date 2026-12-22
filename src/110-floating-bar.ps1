@@ -2184,7 +2184,9 @@ function Get-PowerWatch {
         # The previous tick's result; $null on the first reading
         [AllowNull()][hashtable]$Previous,
         [hashtable]$BatteryInfo,
-        [datetime]$Now
+        [datetime]$Now,
+        # A longer silence than this between refreshes means the PC was asleep
+        [double]$MaxGapSeconds = 30
     )
     # What one reading can't say: whether a cable change or a drain has LASTED.
     #
@@ -2206,6 +2208,14 @@ function Get-PowerWatch {
         }
     } else {
         $watch = $Previous.Clone()
+        # Asleep, nobody was watching: a drain has to prove itself again from
+        # here, in time and in charge lost. Read off the gap, not the resume
+        # event, which can arrive after the first refresh. RunSince stays: a
+        # night on the charger does end the warning cycle.
+        if ([math]::Abs(($Now - $watch.SeenAt).TotalSeconds) -gt $MaxGapSeconds) {
+            $watch.DrainSince = $null
+            $watch.LastPercent = -1
+        }
         # Before the switch below, so a long run still counts when it ends
         if ($watch.Plugged -ne $watch.SettledPlugged -and
             [math]::Abs(($Now - $watch.RunSince).TotalSeconds) -ge 30) {
@@ -2235,6 +2245,7 @@ function Get-PowerWatch {
     } elseif ($null -eq $watch.DrainSince) {
         $watch.DrainSince = $Now
     }
+    $watch.SeenAt = $Now
     return $watch
 }
 
@@ -2347,7 +2358,8 @@ function Update-FloatingBar {
 
     # Low battery warning logic — show once per threshold per warning cycle.
     # A card that fired before the current cycle began is ready to fire again.
-    $script:powerWatch = Get-PowerWatch -Previous $script:powerWatch -BatteryInfo $BatteryInfo -Now $Now
+    $script:powerWatch = Get-PowerWatch -Previous $script:powerWatch -BatteryInfo $BatteryInfo -Now $Now `
+        -MaxGapSeconds ([math]::Max(30, 3 * $script:config.RefreshInterval / 1000))
     if ($script:lowBatCardRun10 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun10 = -1 }
     if ($script:lowBatCardRun5 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun5 = -1 }
     if (-not (Test-BatteryRunningDown -BatteryInfo $BatteryInfo -Watch $script:powerWatch -Now $Now)) {
