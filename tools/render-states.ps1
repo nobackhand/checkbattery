@@ -21,13 +21,13 @@
 
 param(
     [string]$OutDir = (Join-Path $env:TEMP 'batterypill-renders'),
-    [string[]]$States = @('popup-discharge', 'popup-charging', 'popup-nobattery', 'popup-collecting', 'pill-time', 'pill-percent', 'pill-both', 'pill-power', 'settings', 'popup-light', 'pill-light', 'settings-light', 'health'),
+    [string[]]$States = @('popup-discharge', 'popup-charging', 'popup-nobattery', 'popup-collecting', 'popup-limit', 'pill-time', 'pill-percent', 'pill-both', 'pill-power', 'settings', 'popup-light', 'pill-light', 'settings-light', 'health'),
     [switch]$DrawToBitmap,
     [int]$TimeoutSec = 180
 )
 
 $ErrorActionPreference = 'Stop'
-$validStates = @('popup-discharge', 'popup-charging', 'popup-nobattery', 'popup-collecting', 'pill-time', 'pill-percent', 'pill-both', 'pill-power', 'settings', 'popup-light', 'pill-light', 'settings-light', 'health')
+$validStates = @('popup-discharge', 'popup-charging', 'popup-nobattery', 'popup-collecting', 'popup-limit', 'pill-time', 'pill-percent', 'pill-both', 'pill-power', 'settings', 'popup-light', 'pill-light', 'settings-light', 'health')
 foreach ($s in $States) {
     if ($validStates -notcontains $s) {
         Write-Host "FAIL: unknown state '$s'. Valid: $($validStates -join ', ')"
@@ -380,6 +380,15 @@ $hzCollecting = @{
     PowerDrawWatts = -1.0; PowerDrawKind = ''; PowerDrawSource = ''
 }
 
+# Plugged in, holding at a firmware charge limit
+$hzLimit = @{
+    Percent = 80; PercentExact = 80.0; IsCharging = $false; IsPluggedIn = $true; IsFullyCharged = $false; NoBattery = $false
+    StatusText = 'Plugged In'; TimeMinutes = -1; TimeString = 'N/A (plugged in)'; TimeLabel = 'Time Remaining:'
+    PowerSource = 'AC Power (plugged in)'; DesignCapacity = 59970; FullChargeCapacity = 56270; DischargeRate = -1; ChargeRate = -1
+    BatteryWearPercent = 6.2; ETA = ''; FullRuntimeMinutes = -1; ElapsedTime = '2:10'; ElapsedSince = '80%'
+    PowerDrawWatts = -1.0; PowerDrawKind = ''; PowerDrawSource = ''
+}
+
 $hzFailed = 0
 foreach ($s in $HZSTATES) {
     try {
@@ -388,6 +397,7 @@ foreach ($s in $HZSTATES) {
             'popup-charging'   { Render-PopupState -name $s -info $hzCharging }
             'popup-nobattery'  { Render-PopupState -name $s -info $hzNoBattery }
             'popup-collecting' { Render-PopupState -name $s -info $hzCollecting -EmptyHistory }
+            'popup-limit'      { Render-PopupState -name $s -info $hzLimit }
             'pill-time'        { Render-PillState -name $s -info $hzDischarge -mode 'time' }
             'pill-percent'     { Render-PillState -name $s -info $hzDischarge -mode 'percent' }
             'pill-both'        { Render-PillState -name $s -info $hzCharging -mode 'both' }

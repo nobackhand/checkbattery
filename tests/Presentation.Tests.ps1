@@ -14,7 +14,8 @@
 
 . (Join-Path $PSScriptRoot '_harness.ps1')
 . (Import-WidgetFunction 'Get-BatteryStateTitle', 'Get-TimeSentence', 'Get-FunStatusLine',
-    'Get-BatterySessionSummary', 'Get-PillText', 'Get-HistorySpanMinutes', 'Format-Duration')
+    'Get-BatterySessionSummary', 'Get-PillText', 'Get-HistorySpanMinutes', 'Format-Duration',
+    'Get-FullChargeDetail')
 
 Write-Host 'Presentation.Tests.ps1'
 
@@ -100,6 +101,27 @@ Test-Case 'time sentence: no ETA drops the dash instead of trailing it' {
 Test-Case 'time sentence: fully charged says so, with no time' {
     $info = New-Reading -IsFullyCharged $true -TimeMinutes 0 -ETA ''
     Assert-Equal 'Fully charged' (Get-TimeSentence -BatteryInfo $info)
+}
+
+Test-Case 'time sentence: holding at a charge limit says so, not "Estimating..." forever' {
+    # A pack parked at a charge limit (80% mode) has no estimate coming. The
+    # placeholder promised one for as long as the laptop stayed on the cable,
+    # and kept the 30fps "Estimating..." pulse running with it.
+    $r = New-Reading -Percent 80 -PluggedHolding $true -TimeMinutes -1 -ETA ''
+    Assert-Equal 'Not charging' (Get-TimeSentence $r)
+}
+
+Test-Case 'time sentence: a battery draining on a weak charger keeps its time left' {
+    $r = New-Reading -Percent 40
+    $r.IsPluggedIn = $true          # AC online, but StatusText stays Discharging
+    Assert-True ((Get-TimeSentence $r) -match '^3h 8m left') (Get-TimeSentence $r)
+}
+
+Test-Case 'full-charge card: quotes the real percent, not a fixed 100%' {
+    Assert-Equal 'Battery at 100% - free to unplug' (Get-FullChargeDetail -Percent 100)
+    # Firmware reports "Fully Charged" AT its charge limit
+    Assert-Equal 'Battery at 60% - free to unplug' (Get-FullChargeDetail -Percent 60)
+    Assert-Equal 'Free to unplug' (Get-FullChargeDetail -Percent -1)
 }
 
 Test-Case 'time sentence: an uncomputed estimate is the placeholder the pulse animates' {
