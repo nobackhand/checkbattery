@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BatteryPill</title>
+<title>BatteryPill: battery time left, on your Windows desktop</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect rx='4' width='14' height='8' y='4' x='1' fill='none' stroke='%23888' stroke-width='1.5'/><rect rx='2' x='3' y='6' width='8' height='4' fill='%23888'/></svg>">
-<meta name="description" content="A floating battery widget for Windows that shows time remaining. Free, open source, one exe.">
+<meta name="description" content="A small pill on your Windows desktop that shows how long your battery will last. Free, one file, nothing to install.">
 <script defer src="/_vercel/insights/script.js"></script>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -15,7 +15,7 @@
     --bg-card: #191919;
     --text: #e4e4e7;
     --text-2: #9a9aa2;
-    --text-3: #64646c;
+    --text-3: #85858f;
     --border: #27272c;
     --accent: #4ade80;
     --accent-dim: rgba(74,222,128,0.35);
@@ -193,6 +193,7 @@
     border-radius: 10px;
     padding: 16px 20px;
     width: 290px;
+    margin: 0 auto;
     font-family: 'Segoe UI', var(--font);
     font-size: 13px;
     color: #ccc;
@@ -334,6 +335,8 @@
     line-height: 1.7;
   }
 
+  .install h2.sub { margin: 40px 0 0; }
+
   /* Footer */
   footer {
     padding: 48px 24px;
@@ -401,10 +404,10 @@
     </div>
   </div>
   <h1>Battery time remaining,<br>always visible</h1>
-  <p>A floating pill widget for Windows that shows hours and minutes left. Not a percentage.</p>
+  <p>A small pill on your Windows desktop that shows the hours and minutes your laptop has left.</p>
   <a href="https://github.com/nobackhand/checkbattery/releases/latest/download/BatteryPill.exe" class="hero-dl">Download for Windows</a>
-  <div class="hero-meta">Single exe &middot; no install &middot; free &amp; open source</div>
-  <div class="hero-note">SmartScreen may warn on first run &mdash; click "More info" &rarr; "Run anyway"</div>
+  <div class="hero-meta">Windows 10 and 11 &middot; free &middot; one file, no installer</div>
+  <div class="hero-note">Windows will probably show a warning the first time. <a href="#install"><u>What it means</u></a></div>
 </div>
 
 <div class="popup-preview reveal">
@@ -455,24 +458,24 @@
         Plug in and a bolt pops with your time-to-full. Hit 100% and the pill shimmers.
       </li>
       <li class="reveal">
-        <strong>Native to Windows 11</strong>
-        Real DWM rounded corners and system shadows on every popup. Every animation has an off switch in Settings.
+        <strong>At home on Windows 11</strong>
+        Popups have the same rounded corners and shadows as the rest of Windows. Prefer things still? Turn animations off in Settings.
       </li>
       <li class="reveal">
         <strong>Live hover popup</strong>
-        Big percentage, time remaining with ETA, live power draw in watts with a session meter, and a 2-hour sparkline &mdash; updating while you watch.
+        Big percentage, time left and when it runs out, power use in watts if your PC reports it, and a graph of the last 2 hours. It updates while you watch.
       </li>
       <li class="reveal">
         <strong>Battery health</strong>
-        A health-ring card showing wear, capacity, and how long this session has run on battery.
+        See how much of its original capacity your battery still holds, and how long you have been running on it.
       </li>
       <li class="reveal">
         <strong>Customizable</strong>
         Dark/light/auto theme. 8 accent colors. 3 pill sizes. Fun status lines you can turn off.
       </li>
       <li class="reveal">
-        <strong>Portable &amp; light</strong>
-        Single .exe, no installer, no dependencies. One battery query every 3 seconds; animations idle when nothing moves.
+        <strong>Small and private</strong>
+        One file, nothing else to install. Your battery readings stay on your PC. Once a day it asks GitHub if there is a new version, and you can turn that off.
       </li>
     </ul>
   </section>
@@ -482,20 +485,27 @@
   <section class="install" id="install">
     <h2>Install</h2>
     <ol>
-      <li>Download BatteryPill.exe from the button above</li>
-      <li>Windows will likely show "Windows protected your PC" &mdash; that's SmartScreen reacting to an unsigned exe, not a virus verdict. BatteryPill is a free <a href="https://github.com/nobackhand/checkbattery" target="_blank" rel="noopener">open source</a> tool, and code-signing certificates cost hundreds of dollars a year. Click "More info", then "Run anyway".</li>
-      <li>Double-click to run. The pill appears on your desktop.</li>
-      <li>Drag it anywhere &mdash; fling it and it glides. Click it to switch time / percent. Right-click for settings.</li>
+      <li>Download BatteryPill.exe and put it in a folder where it can stay, such as one in your Documents. It keeps its settings next to itself.</li>
+      <li>Double-click it. If Windows says "Windows protected your PC", choose "More info", then "Run anyway".</li>
+      <li>The pill appears on your desktop. Drag it anywhere, hover for details, click to switch between time, percentage and watts, and right-click for settings.</li>
+      <li>Want it there every time you sign in? Turn on "Start with Windows" in Settings.</li>
     </ol>
-    <p class="install-note">Want it there after every reboot? Turn on "Start with Windows" in Settings.<br>
-    Done with it? Exit from the tray icon, then delete the exe and the small .config.json next to it &mdash; that's the whole uninstall.<br>
-    Heads-up: on PCs with <em>Smart App Control</em> enabled, Windows blocks unsigned apps outright (no "Run anyway"). We're honest about that too &mdash; code signing is on the roadmap.</p>
+
+    <h2 class="sub">About the Windows warning</h2>
+    <p class="install-note">Windows shows it for downloaded programs it doesn't know. BatteryPill has no digital signature, which costs money every year, so Windows can't tell who made it. The warning doesn't mean a virus was found, and it doesn't mean the file was checked and found safe either. If you want to look first, <a href="https://github.com/nobackhand/checkbattery" target="_blank" rel="noopener"><u>all the code is public</u></a>. Some antivirus programs may flag it as well.</p>
+    <p class="install-note">On PCs with <em>Smart App Control</em> turned on, which includes many new Windows 11 PCs, Windows blocks unsigned programs completely. There is no "Run anyway", and BatteryPill won't run there.</p>
+
+    <h2 class="sub">Removing it</h2>
+    <p class="install-note">Turn off "Start with Windows" in Settings if you had turned it on. Right-click the pill and choose Exit. Then delete BatteryPill.exe and any file next to it whose name starts with BatteryWidget.config. Nothing else is left behind.</p>
+
+    <h2 class="sub">This website</h2>
+    <p class="install-note">Page visits are counted with Vercel Web Analytics. The app itself doesn't use it.</p>
   </section>
 </div>
 
 <footer>
   <div class="footer-inner">
-    <span>BatteryPill &middot; Windows 10+ &middot; Free &amp; open source</span>
+    <span>BatteryPill &middot; Free for Windows 10 and 11</span>
     <div class="footer-links">
       <a href="https://github.com/nobackhand/checkbattery" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/nobackhand/checkbattery/releases" target="_blank" rel="noopener">Releases</a>

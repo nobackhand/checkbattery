@@ -742,7 +742,7 @@ $script:theme = @{
     IsDark      = $true
 }
 
-$script:appVersion = "1.4.0"
+$script:appVersion = "1.4.1"
 
 function Get-SystemTheme {
     [OutputType([bool])]
