@@ -218,6 +218,19 @@ Test-Case 'no pack reports a rate: nothing invented' {
     Assert-Equal (-1) $i.TimeMinutes
 }
 
+Test-Case 'absurdly large rates do not crash the reading' {
+    # 2147483647 is what a signed "unknown" looks like, and it passes for a number
+    foreach ($other in @(5000, 2147483647)) {
+        $out = @((New-Pack -Out 2147483647 -State discharging), (New-Pack -Out $other -State discharging))
+        $i = Read-Laptop $out (New-Power -Seconds 7200)
+        Assert-Equal 50 $i.Percent
+        Assert-Equal (-1.0) $i.PowerDrawWatts
+        Assert-Equal 120 $i.TimeMinutes
+        $in = @((New-Pack -In 2147483647 -State charging -Ac $true), (New-Pack -In $other -State charging -Ac $true))
+        Assert-Equal 'Charging' (Read-Laptop $in (New-Power -Ac $true -Flags 8)).StatusText
+    }
+}
+
 # ---- Packs using different units ----
 
 Test-Case 'a pack in relative units is never added to one in mWh: Windows supplies the percent' {

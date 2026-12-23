@@ -225,8 +225,10 @@ function Join-BatteryPacks {
             BatteryStatus            = $code
             FullChargeCapacity       = $(if ($summable) { $full } else { $null })
             DesignCapacity           = $(if ($designKnown) { $design } else { $null })
-            DischargeRate            = [math]::Max(0, $rateOut - $rateIn)
-            ChargeRate               = [math]::Max(0, $rateIn - $rateOut)
+            # 0.0, not 0: an int there makes Max an int too, and it throws on
+            # a sum beyond the int range
+            DischargeRate            = [math]::Max(0.0, $rateOut - $rateIn)
+            ChargeRate               = [math]::Max(0.0, $rateIn - $rateOut)
             # Per-pack times cannot be added (the packs take turns); without a
             # rate, PowerStatus has the whole laptop's
             EstimatedRunTime         = $null
