@@ -421,6 +421,43 @@ Test-Case 'battery query: the driver details missing a pack never leaves just th
     Assert-Equal (-1) (ConvertTo-Laptop $snap).Percent 'unknown, for Windows to answer - not 0%'
 }
 
+# The real Instances(), over a WMI that breaks off part way through its list
+$fakeWmi = 'namespace FakeWmi {
+    public class EnumerationOptions { public TimeSpan Timeout; }
+    public class ManagementBaseObject {
+        public System.Collections.Hashtable Row;
+        public object this[string name] { get { return Row[name]; } }
+    }
+    public class ManagementObjectCollection : IDisposable, System.Collections.IEnumerable {
+        public System.Collections.IEnumerator GetEnumerator() {
+            for (int i = 0; i < ManagementObjectSearcher.Rows.Length; i++) {
+                if (i == ManagementObjectSearcher.FailAt) throw new InvalidOperationException("WMI gave up");
+                ManagementBaseObject o = new ManagementBaseObject();
+                o.Row = ManagementObjectSearcher.Rows[i];
+                yield return o;
+            }
+        }
+        public void Dispose() { }
+    }
+    public class ManagementObjectSearcher : IDisposable {
+        public static System.Collections.Hashtable[] Rows;
+        public static int FailAt = -1;
+        public ManagementObjectSearcher(string scope, string query, EnumerationOptions options) { }
+        public ManagementObjectCollection Get() { return new ManagementObjectCollection(); }
+        public void Dispose() { }
+    }
+}'
+$broken = $querySrc.Replace('class BatteryQuery {', 'class BatteryQueryOverFakeWmi {').Replace('System.Management.', 'FakeWmi.')
+Add-Type -TypeDefinition ("using System;`r`n" + $broken + "`r`n" + $fakeWmi)
+
+Test-Case 'battery query: a list that breaks off after the empty pack is no reading, not one empty battery' {
+    [FakeWmi.ManagementObjectSearcher]::Rows = @(@{ EstimatedChargeRemaining = 0; BatteryStatus = 1 }, @{ EstimatedChargeRemaining = 100; BatteryStatus = 1 })
+    [FakeWmi.ManagementObjectSearcher]::FailAt = -1
+    Assert-Equal 2 @([BatteryQueryOverFakeWmi]::Read()['Packs']).Count 'both packs when nothing breaks'
+    [FakeWmi.ManagementObjectSearcher]::FailAt = 1
+    Assert-Equal $false ([BatteryQueryOverFakeWmi]::Read())['Found'] 'Windows then answers for the whole laptop'
+}
+
 # ---- CheckBattery.ps1, the standalone CLI ----
 
 function Invoke-CliWithTwo {

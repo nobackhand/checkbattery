@@ -551,7 +551,11 @@ public static class BatteryQuery {
                     r.Add(row);
                 }
             }
-        } catch { }
+        } catch {
+            // Half a list is worse than none: with one pack missing, the one
+            // left would pass for the whole laptop, and it could be the empty one
+            r.Clear();
+        }
         return r;
     }
     static System.Collections.Hashtable FirstInstance(string cls, string props) {
