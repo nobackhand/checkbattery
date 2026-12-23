@@ -2184,7 +2184,9 @@ function Get-PowerWatch {
         # The previous tick's result; $null on the first reading
         [AllowNull()][hashtable]$Previous,
         [hashtable]$BatteryInfo,
-        [datetime]$Now
+        [datetime]$Now,
+        # A longer silence than this between refreshes means the PC was asleep
+        [double]$MaxGapSeconds = 30
     )
     # What one reading can't say: whether a cable change or a drain has LASTED.
     #
@@ -2203,9 +2205,22 @@ function Get-PowerWatch {
             Plugged = $plugged; Run = 0; RunSince = $Now
             SettledPlugged = $plugged; CycleRun = 0
             DrainSince = $null; LastPercent = $pct; HighPercent = $pct
+            JustWoke = $false
         }
     } else {
         $watch = $Previous.Clone()
+        # Asleep, nobody was watching: a drain has to prove itself again from
+        # here, in time and in charge lost. Read off the gap, not the resume
+        # event, which can arrive after the first refresh. RunSince stays: a
+        # night on the charger does end the warning cycle.
+        # The refresh after that one starts over too: the battery is read in the
+        # background, so the first answer after waking dates from before sleep.
+        $slept = [math]::Abs(($Now - $watch.SeenAt).TotalSeconds) -gt $MaxGapSeconds
+        if ($slept -or $watch.JustWoke) {
+            $watch.DrainSince = $null
+            $watch.LastPercent = -1
+        }
+        $watch.JustWoke = $slept
         # Before the switch below, so a long run still counts when it ends
         if ($watch.Plugged -ne $watch.SettledPlugged -and
             [math]::Abs(($Now - $watch.RunSince).TotalSeconds) -ge 30) {
@@ -2235,6 +2250,7 @@ function Get-PowerWatch {
     } elseif ($null -eq $watch.DrainSince) {
         $watch.DrainSince = $Now
     }
+    $watch.SeenAt = $Now
     return $watch
 }
 
@@ -2347,16 +2363,18 @@ function Update-FloatingBar {
 
     # Low battery warning logic — show once per threshold per warning cycle.
     # A card that fired before the current cycle began is ready to fire again.
-    $script:powerWatch = Get-PowerWatch -Previous $script:powerWatch -BatteryInfo $BatteryInfo -Now $Now
+    $script:powerWatch = Get-PowerWatch -Previous $script:powerWatch -BatteryInfo $BatteryInfo -Now $Now `
+        -MaxGapSeconds ([math]::Max(30, 3 * $script:config.RefreshInterval / 1000))
     if ($script:lowBatCardRun10 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun10 = -1 }
     if ($script:lowBatCardRun5 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun5 = -1 }
+    # Within a cycle a card re-arms only once the charge has climbed clear
+    # of its threshold: a charger near break-even flips between charging
+    # and draining every few seconds, and would otherwise repeat the card
+    # on every flip. On battery too: a laptop charged and unplugged while it
+    # slept wakes up full without the cable ever having been seen.
+    if ($BatteryInfo.Percent -gt 12) { $script:lowBatCardRun10 = -1 }
+    if ($BatteryInfo.Percent -gt 7) { $script:lowBatCardRun5 = -1 }
     if (-not (Test-BatteryRunningDown -BatteryInfo $BatteryInfo -Watch $script:powerWatch -Now $Now)) {
-        # Within a cycle a card re-arms only once the charge has climbed clear
-        # of its threshold: a charger near break-even flips between charging
-        # and draining every few seconds, and would otherwise repeat the card
-        # on every flip.
-        if ($BatteryInfo.Percent -gt 12) { $script:lowBatCardRun10 = -1 }
-        if ($BatteryInfo.Percent -gt 7) { $script:lowBatCardRun5 = -1 }
         $script:lowBatPulseActive = $false
         $script:lowBatBorderAlpha = 0
         if ($script:lowBatOpacityPulse) {
