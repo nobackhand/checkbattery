@@ -19,7 +19,7 @@
 . (Join-Path $PSScriptRoot '_harness.ps1')
 . (Import-WidgetFunction 'Get-PowerDraw', 'Get-PowerText', 'Get-PowerDrawWord', 'Get-PowerSentence',
     'Get-PillText', 'Get-PowerDrawStats', 'Add-BatteryHistorySample', 'Format-Duration',
-    'Read-DeviceNumber', 'Get-BatteryInfo', 'Update-EMARate', 'Get-CapacityDerivedRate', 'Get-SmoothedTimeRemaining')
+    'Read-DeviceNumber', 'Join-BatteryPacks', 'Get-BatteryInfo', 'Update-EMARate', 'Get-CapacityDerivedRate', 'Get-SmoothedTimeRemaining')
 
 Write-Host 'PowerDraw.Tests.ps1'
 

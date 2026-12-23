@@ -135,6 +135,108 @@ function Get-PowerDraw {
     return $none
 }
 
+function Join-BatteryPacks {
+    <#
+    .SYNOPSIS
+        Adds the packs of a two-battery laptop (older ThinkPads, Surface Book)
+        up into one battery that describes the whole laptop.
+
+    .DESCRIPTION
+        Returns @{ Battery; Count; RatesPartial; NetDrain }:
+          Battery      - what Get-BatteryInfo reads. With one pack it is that
+                         pack's own object, untouched.
+          Count        - how many packs there are
+          RatesPartial - a pack is charging or draining but did not say how
+                         fast. The rate is then a lower bound: enough to know
+                         the laptop is draining, not to print watts or a time.
+          NetDrain     - the packs together are losing charge, even if one of
+                         them is charging
+
+        Capacity and charge are summed only when EVERY pack reports them in
+        mWh. A pack that uses relative units, or reports nothing, leaves them
+        empty, and Windows' own PowerStatus - which already covers every pack -
+        answers instead. Leaving the odd pack out would bring the bug back:
+        the one that is left could be the empty one.
+    #>
+    [OutputType([hashtable])]
+    param(
+        # any-typed: a WMI instance, an array of them, a BatteryQuery reading, or $null.
+        [AllowNull()][object]$Battery = $null
+    )
+    $packs = @($Battery | Where-Object { $null -ne $_ })
+    if ($packs.Count -eq 1 -and $null -ne $packs[0].Packs) { $packs = @($packs[0].Packs) }
+    if ($packs.Count -le 1) {
+        return @{ Battery = ($packs | Select-Object -First 1); Count = $packs.Count; RatesPartial = $false; NetDrain = $false }
+    }
+
+    $held = 0.0; $full = 0.0; $design = 0.0; $rateIn = 0.0; $rateOut = 0.0
+    $summable = $true; $designKnown = $true; $ratesPartial = $false
+    $anyCharging = $false; $pluggedIn = $false; $allFull = $true
+    foreach ($p in $packs) {
+        $status = Read-DeviceNumber -Raw $p.BatteryStatus -Min 1 -Max 11
+        # The driver's flags when there are any, else Win32_Battery's code
+        $charging = if ($null -ne $p.Charging) { $p.Charging -eq $true } else { $status -in @(6, 7, 8, 9) }
+        $draining = if ($null -ne $p.Discharging) { $p.Discharging -eq $true } else { $status -in @(1, 4, 5) }
+        if ($charging) { $anyCharging = $true }
+        if ($p.PowerOnline -eq $true -or $status -in @(2, 3, 6, 7, 8, 9, 11)) { $pluggedIn = $true }
+        if ($status -ne 3) { $allFull = $false }
+
+        $packHeld = $null
+        if ($p.Relative -eq $true) {
+            $summable = $false
+            $designKnown = $false
+        } else {
+            $packFull = Read-DeviceNumber -Raw $p.FullChargeCapacity -Min 1
+            $packHeld = Read-DeviceNumber -Raw $p.RemainingCapacity
+            if ($null -eq $packHeld -and $null -ne $packFull) {
+                $pct = Read-DeviceNumber -Raw $p.EstimatedChargeRemaining -Min 0 -Max 100
+                if ($null -ne $pct) { $packHeld = $packFull * $pct / 100 }
+            }
+            if ($null -eq $packFull -or $null -eq $packHeld) {
+                $summable = $false
+            } else {
+                $full += $packFull
+                $held += [math]::Min($packHeld, $packFull)
+            }
+            $packDesign = Read-DeviceNumber -Raw $p.DesignCapacity -Min 1
+            if ($null -eq $packDesign) { $designKnown = $false } else { $design += $packDesign }
+        }
+
+        # An empty pack supplies nothing, whatever its flags claim. An explicit
+        # 0 is a real "nothing flowing": firmware has its own code for unknown.
+        $packIn = if ($p.Relative -eq $true) { $null } else { Read-DeviceNumber -Raw $p.ChargeRate }
+        $packOut = if ($p.Relative -eq $true) { $null } else { Read-DeviceNumber -Raw $p.DischargeRate }
+        if ($null -ne $packIn) { $rateIn += $packIn } elseif ($charging) { $ratesPartial = $true }
+        if ($null -ne $packOut) { $rateOut += $packOut } elseif ($draining -and $packHeld -ne 0) { $ratesPartial = $true }
+    }
+
+    # One pack can charge while the other drains; the laptop does the difference
+    $netDrain = $rateOut -gt $rateIn
+    $isCharging = $anyCharging -and -not $netDrain
+    $code = if ($isCharging) { 6 } elseif ($allFull -and -not $netDrain) { 3 } elseif ($pluggedIn) { 2 } else { 1 }
+    return @{
+        Count        = $packs.Count
+        RatesPartial = $ratesPartial
+        NetDrain     = $netDrain
+        Battery      = [pscustomobject]@{
+            # A whole percent, rounded down, as Windows reports one pack:
+            # rounding 99.6 up would call a charging laptop fully charged
+            EstimatedChargeRemaining = $(if ($summable) { [math]::Floor($held * 100 / $full) } else { $null })
+            BatteryStatus            = $code
+            FullChargeCapacity       = $(if ($summable) { $full } else { $null })
+            DesignCapacity           = $(if ($designKnown) { $design } else { $null })
+            # 0.0, not 0: an int there makes Max an int too, and it throws on
+            # a sum beyond the int range
+            DischargeRate            = [math]::Max(0.0, $rateOut - $rateIn)
+            ChargeRate               = [math]::Max(0.0, $rateIn - $rateOut)
+            # Per-pack times cannot be added (the packs take turns); without a
+            # rate, PowerStatus has the whole laptop's
+            EstimatedRunTime         = $null
+            TimeToFullCharge         = $null
+        }
+    }
+}
+
 function Get-BatteryInfo {
     [OutputType([hashtable])]
     param(
@@ -183,12 +285,8 @@ function Get-BatteryInfo {
         PowerDrawSource    = ""
     }
 
-    # WMI primary source. Dual-battery laptops return an ARRAY here; member access
-    # on it produces arrays that crash the [int] casts below, so take the first
-    # pack (empty array pipes to $null, preserving the no-battery path).
-    if ($PSBoundParameters.ContainsKey('WmiBattery')) {
-        $wmiBattery = @($WmiBattery) | Select-Object -First 1
-    } else {
+    # WMI primary source
+    if (-not $PSBoundParameters.ContainsKey('WmiBattery')) {
         # Off the UI thread (BatteryQuery, 010-init): the latest finished
         # reading, with a fresh one already under way. The very first call
         # waits for the first reading (once), so launch sees complete data -
@@ -203,6 +301,18 @@ function Get-BatteryInfo {
         } catch {
             $wmiBattery = $null
         }
+    }
+    # A two-battery laptop has several packs here: from now on they are one
+    $joined = Join-BatteryPacks -Battery $wmiBattery
+    $wmiBattery = $joined.Battery
+    if ($joined.Count -gt 0) {
+        # A pack pulled or added moves the capacity at once. That is not a
+        # drain, so the capacity-derived rate starts over.
+        if ($script:lastPackCount -gt 0 -and $script:lastPackCount -ne $joined.Count) {
+            $script:lastCapacityCheck = $null
+            $script:capacityRateMismatchCount = 0
+        }
+        $script:lastPackCount = $joined.Count
     }
 
     # .NET fallback source
@@ -277,7 +387,9 @@ function Get-BatteryInfo {
         }
         # 255 is BatteryFlag "Unknown" - every bit set, Charging (8) included -
         # so it said "Charging" for a laptop draining on battery.
-        if ($null -ne $dnChargeStatus -and [int]$dnChargeStatus -ne 255 -and ([int]$dnChargeStatus -band 8) -eq 8) {
+        # NetDrain: Windows also says Charging when one pack is, while the
+        # other drains faster than that.
+        if (-not $joined.NetDrain -and $null -ne $dnChargeStatus -and [int]$dnChargeStatus -ne 255 -and ([int]$dnChargeStatus -band 8) -eq 8) {
             $info.IsCharging = $true
         }
     }
@@ -315,8 +427,11 @@ function Get-BatteryInfo {
         if ($info.BatteryWearPercent -lt 0) { $info.BatteryWearPercent = 0.0 }
     }
 
-    # System power draw (Get-PowerDraw documents the source ladder)
-    $draw = Get-PowerDraw -MeterMilliwatts $meterMw -DischargeRate $info.DischargeRate -ChargeRate $info.ChargeRate `
+    # System power draw (Get-PowerDraw documents the source ladder). Part of
+    # the packs' rate is not the laptop's, so neither watts nor time use it.
+    $wholeOut = if ($joined.RatesPartial) { -1 } else { $info.DischargeRate }
+    $wholeIn = if ($joined.RatesPartial) { -1 } else { $info.ChargeRate }
+    $draw = Get-PowerDraw -MeterMilliwatts $meterMw -DischargeRate $wholeOut -ChargeRate $wholeIn `
         -IsCharging $info.IsCharging -IsFullyCharged $info.IsFullyCharged -NoBattery $false
     $info.PowerDrawWatts = $draw.Watts
     $info.PowerDrawKind = $draw.Kind
@@ -326,7 +441,7 @@ function Get-BatteryInfo {
     $timeMinutes = -1
     if (-not $info.IsFullyCharged) {
         # Determine raw rate based on charging state
-        $rawRate = if ($info.IsCharging) { $info.ChargeRate } else { $info.DischargeRate }
+        $rawRate = if ($info.IsCharging) { $wholeIn } else { $wholeOut }
 
         # Try EMA-smoothed calculation first (more stable)
         $timeMinutes = Get-SmoothedTimeRemaining `

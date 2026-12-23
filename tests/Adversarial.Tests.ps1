@@ -26,7 +26,7 @@
 
 . (Join-Path $PSScriptRoot '_harness.ps1')
 . (Import-WidgetFunction @(
-        'Read-DeviceNumber', 'Get-BatteryInfo', 'Get-PowerDraw', 'Get-SmoothedTimeRemaining',
+        'Read-DeviceNumber', 'Join-BatteryPacks', 'Get-BatteryInfo', 'Get-PowerDraw', 'Get-SmoothedTimeRemaining',
         'Update-EMARate', 'Get-CapacityDerivedRate',
         'Get-PowerPlans', 'Set-ActivePowerPlan', 'Get-SystemTheme',
         'Write-IoFailure', 'Read-ConfigField', 'Import-Config', 'Get-ConfigPath',
@@ -273,10 +273,10 @@ Test-Case 'every property arriving as $null does not crash' {
     Assert-Equal (-1) $i.TimeMinutes
 }
 
-Test-Case 'a dual-battery ARRAY is reduced to the first pack, not cast to [int]' {
+Test-Case 'a dual-battery ARRAY becomes one laptop, not a crash or just the first pack' {
     $pair = @((New-FakeBattery -EstimatedChargeRemaining 41), (New-FakeBattery -EstimatedChargeRemaining 77))
     $i = Invoke-Battery -Wmi $pair
-    Assert-Equal 41 $i.Percent
+    Assert-Equal 59 $i.Percent
 }
 
 Test-Case 'array-valued properties (member access over two packs) do not crash' {
@@ -667,12 +667,6 @@ Test-Case 'CheckBattery.ps1 ships the same validator, and it behaves the same' {
     Assert-Equal $null (Read-DeviceNumber -Raw @(60, 80) -Min 0 -Max 100)
     Assert-Equal $null (Read-DeviceNumber -Raw 255 -Min 0 -Max 100)
     Assert-Equal 60 (Read-DeviceNumber -Raw '60' -Min 0 -Max 100)
-}
-
-Test-Case 'CheckBattery.ps1 takes the first pack of a dual-battery array' {
-    $src = Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'CheckBattery.ps1') -Raw
-    Assert-True ($src -match 'Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop\)\s*\|\s*Select-Object -First 1') `
-        'the WMI query must collapse the dual-battery array before any [int] cast'
 }
 
 # The real CLI in its own process, with Win32_Battery stubbed and .NET taken
