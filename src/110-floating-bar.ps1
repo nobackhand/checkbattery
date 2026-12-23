@@ -2367,13 +2367,14 @@ function Update-FloatingBar {
         -MaxGapSeconds ([math]::Max(30, 3 * $script:config.RefreshInterval / 1000))
     if ($script:lowBatCardRun10 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun10 = -1 }
     if ($script:lowBatCardRun5 -lt $script:powerWatch.CycleRun) { $script:lowBatCardRun5 = -1 }
+    # Within a cycle a card re-arms only once the charge has climbed clear
+    # of its threshold: a charger near break-even flips between charging
+    # and draining every few seconds, and would otherwise repeat the card
+    # on every flip. On battery too: a laptop charged and unplugged while it
+    # slept wakes up full without the cable ever having been seen.
+    if ($BatteryInfo.Percent -gt 12) { $script:lowBatCardRun10 = -1 }
+    if ($BatteryInfo.Percent -gt 7) { $script:lowBatCardRun5 = -1 }
     if (-not (Test-BatteryRunningDown -BatteryInfo $BatteryInfo -Watch $script:powerWatch -Now $Now)) {
-        # Within a cycle a card re-arms only once the charge has climbed clear
-        # of its threshold: a charger near break-even flips between charging
-        # and draining every few seconds, and would otherwise repeat the card
-        # on every flip.
-        if ($BatteryInfo.Percent -gt 12) { $script:lowBatCardRun10 = -1 }
-        if ($BatteryInfo.Percent -gt 7) { $script:lowBatCardRun5 = -1 }
         $script:lowBatPulseActive = $false
         $script:lowBatBorderAlpha = 0
         if ($script:lowBatOpacityPulse) {

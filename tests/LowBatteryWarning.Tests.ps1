@@ -320,6 +320,17 @@ Test-Case 'the first reading after waking can still be the one from before sleep
     Assert-Equal '' (Get-CardList) 'the 3 points were lost asleep, not on this charger'
 }
 
+Test-Case 'charged and unplugged while asleep: the next drain warns again' {
+    # The cable came and went unseen, so for the widget it is all one cycle
+    Reset-Pill
+    foreach ($p in 9, 5) { Send-Run -From (60 * (9 - $p)) -To (60 * (9 - $p) + 30) -Percent $p -State 'battery' }
+    Assert-Equal 'Low Battery - 9% | Critical Battery - 5%' (Get-CardList)
+    $script:cards = @()
+    Send-Run -From 28800 -To 28830 -Percent 100 -State 'battery'
+    foreach ($p in 11, 10, 6, 5) { Send-Tick -At (40000 - 60 * $p) -Percent $p -State 'battery' }
+    Assert-Equal 'Low Battery - 10% | Critical Battery - 5%' (Get-CardList)
+}
+
 Test-Case 'the slowest refresh setting is not mistaken for sleep' {
     Reset-Pill
     $script:config.RefreshInterval = 60000
