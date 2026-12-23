@@ -2,19 +2,69 @@
 
 [![verify](https://github.com/nobackhand/checkbattery/actions/workflows/verify.yml/badge.svg)](https://github.com/nobackhand/checkbattery/actions/workflows/verify.yml)
 
-BatteryPill is a Windows desktop battery widget built with PowerShell and WinForms. It displays a floating, draggable pill-shaped indicator on the desktop showing time remaining, a detailed information popup on hover (the tray icon opens a modal version on click), and a system tray icon. It is designed for Windows users who want a persistent, glanceable view of their battery status using smoothed estimates rather than just a percentage.
+BatteryPill shows how long your laptop battery will last, in a small pill that stays on your Windows desktop. It says "3h 8m", so you don't have to work it out from a percentage.
+
+It is one small program for Windows 10 and 11. There is no installer and no account.
+
+**[Download BatteryPill.exe](https://github.com/nobackhand/checkbattery/releases/latest/download/BatteryPill.exe)**
+
+## Getting started
+
+1. Put `BatteryPill.exe` in a folder where it can stay, such as one in your Documents. It keeps its settings file next to itself.
+2. Double-click it. Windows will probably show a warning first; see below.
+3. The pill appears on your desktop, and a battery icon near the clock.
+
+Then:
+
+- **Hover** over the pill for details: percentage, time left, power use and a small graph.
+- **Click** it to switch between time, percentage, both, and watts.
+- **Drag** it where you want it. It snaps to the screen edges.
+- **Right-click** it for settings, battery health and Exit.
+
+To have it there every time you sign in, turn on **Start with Windows** in Settings.
+
+## The Windows warning
+
+The first time you open BatteryPill, Windows may say **"Windows protected your PC"**. It does this for downloaded programs it doesn't know. BatteryPill has no digital signature, so Windows can't tell who made it. The warning doesn't mean a virus was found, and it doesn't mean the file was checked and found safe either.
+
+If you got the file from the link above and want to run it, choose **More info**, then **Run anyway**. If you would rather look first, all the code is in this repository, and you can [build it yourself](#setup).
+
+Two other things can happen:
+
+- **Smart App Control**, a Windows 11 feature that is on in many new PCs, blocks unsigned programs completely. There is no "Run anyway", and BatteryPill won't run on that PC.
+- **Antivirus programs** sometimes flag it, because it is packed with a tool (PS2EXE) that harmful programs have used too.
+
+[DISTRIBUTION.md](DISTRIBUTION.md) has the background.
+
+## Updating
+
+When a new version is out, BatteryPill tells you once and adds a link to its menu. Download the new file, choose **Exit** from the pill's menu, put the new file in place of the old one, and start it. Your settings stay as long as it is in the same folder.
+
+## Removing it
+
+1. In Settings, turn off **Start with Windows** if you had turned it on. This removes the shortcut it added.
+2. Right-click the pill and choose **Exit**.
+3. Delete `BatteryPill.exe` and `BatteryWidget.config.json` next to it. If there is also a `BatteryWidget.config.json.corrupt`, delete that too.
+
+Nothing else is left behind. If you already deleted the program with Start with Windows on, press Windows+R, enter `shell:startup`, and delete the BatteryPill shortcut there.
+
+## What it stores and sends
+
+- **Stored on your PC:** your settings, the pill's position, and the most recent battery readings for the graph, all in `BatteryWidget.config.json`.
+- **Sent:** once a day it asks GitHub for the latest version number. GitHub sees that request the way it sees any visit, along with the version you have. No battery readings or settings are sent. You can turn this off with **Check for updates** in Settings.
 
 ## Features
 
-- **Floating Pill Bar**: Draggable indicator with snap-to-edge functionality and fullscreen auto-hide.
-- **Display Modes**: Click the pill to cycle what it shows - time remaining, percentage, both stacked, or live power draw in watts. Middle-click opens the Battery Health card.
-- **Power Draw**: How much power the PC is using right now, from the battery's discharge rate while unplugged (or the platform power meter where Windows exposes one). The popup shows it as a sentence plus a live meter with the session's average and peak; while charging it reports the watts flowing into the pack instead, labelled as such.
-- **Detailed Popup**: Hover over the pill (500ms delay) to see a large status-colored percentage, time remaining with ETA, current power draw, and a history sparkline.
-- **Smart Estimates**: Uses Exponential Moving Average (EMA) smoothing to provide stable time remaining estimates that resist "jumping" caused by CPU load changes.
-- **Themes & Personalization**: Supports Dark, Light, and Auto themes; 8 accent color presets; and three pill size variants (Compact, Normal, Expanded).
-- **Visual Alerts**: Includes pulsing red borders and notifications for low battery states (15%, 10%, and 5%).
-- **System Tray Integration**: Includes a tray icon with a context menu for settings and exiting.
-- **Single Instance**: Uses a global mutex to prevent multiple instances from running.
+- **Time left that stays steady**: the estimate is smoothed, so it doesn't jump each time the PC gets busy for a moment.
+- **Power use in watts**: on battery, how much the PC is using right now, with the average and peak. While charging, how fast the battery is filling. Not every PC reports this.
+- **Low battery warnings**: a red border at 15%, and a message at 10% and again at 5%.
+- **Battery health**: how much of its original capacity the battery still holds. Middle-click the pill to open it.
+- **Your look**: dark, light or automatic theme, 8 accent colors, 3 sizes. Animations and the playful status lines can be turned off.
+- **Out of the way**: it can hide while a game or video is fullscreen.
+
+# For developers
+
+BatteryPill is written in PowerShell with WinForms and compiled to an `.exe` with PS2EXE.
 
 ## Setup
 
@@ -34,8 +84,6 @@ Quit from the tray icon's **Exit** item. To start it again afterwards, run the c
 ```powershell
 .\BatteryPill-<version>.exe
 ```
-
-The release exe is unsigned, so SmartScreen warns on first run and some AV engines flag PS2EXE output — see [DISTRIBUTION.md](DISTRIBUTION.md) for what users hit and the signing/rewrite decision record.
 
 To run the widget from source without building (assembles the `src/` modules to a staging file and runs it):
 ```powershell
@@ -117,17 +165,13 @@ Releases are one command. Bump `$script:appVersion` in `src/010-init.ps1`, commi
 
 It refuses to run on a dirty tree or an already-released version, runs the full `scripts/verify.sh` gate, builds via `Build.ps1`, tags `v<version>`, pushes the tag, and creates the GitHub release with two assets: the versioned `BatteryPill-<version>.exe` and a stable-named `BatteryPill.exe`. The website's download button points at `.../releases/latest/download/BatteryPill.exe`, so it always serves the newest release without any site edit. Requires `git`, `gh` (authenticated), and bash on PATH.
 
-## Configuration
-
-- **Position Persistence**: The widget saves its bar position to `BatteryWidget.config.json` on drag and exit.
-- **Theme Settings**: Configurable via the internal settings menu (Dark, Light, Auto).
-
 ## How it works
 
-- **Data Retrieval**: Queries battery information using WMI (`Win32_Battery`) and .NET APIs (`System.Windows.Forms.SystemInformation`).
-- **Smoothing**: Implements an EMA formula (`R_EMA_t = α × R_raw_t + (1 - α) × R_EMA_(t-1)`) with α=0.15 to stabilize discharge/charge rates.
+- **Data Retrieval**: Reads the battery through WMI (`Win32_Battery`, plus the charge and discharge rates in `root\WMI`) and .NET (`System.Windows.Forms.SystemInformation`).
+- **Smoothing**: Implements an EMA formula (`R_EMA_t = α × R_raw_t + (1 - α) × R_EMA_(t-1)`) with α=0.15 by default (0.08 to 0.30, depending on how steady the rate is) to stabilize discharge/charge rates.
 - **UI Rendering**: Uses WinForms for the windowing system and GDI+ for custom drawing of gradients, glass highlights, and rounded corners.
-- **DPI Awareness**: Uses P/Invoke to call `SetProcessDPIAware()` to ensure consistent scaling across different monitor setups.
+- **DPI Awareness**: Uses P/Invoke to call `SetProcessDPIAware()` so it is drawn sharply on scaled displays. With several monitors at different scales, Windows may blur it on some of them.
+- **Single instance**: A per-session mutex allows one pill per signed-in user.
 
 ## Project structure
 
