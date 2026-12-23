@@ -309,6 +309,17 @@ Test-Case 'charged while asleep: the cards are ready again for the next drain' {
     Assert-Equal 'Low Battery - 9% | Low Battery - 9%' (Get-CardList)
 }
 
+Test-Case 'the first reading after waking can still be the one from before sleep' {
+    # The battery is read in the background: the first refresh after waking
+    # collects the answer that was already waiting when the laptop fell asleep.
+    Reset-Pill
+    Send-Run -From 0 -To 300 -Percent 12 -State 'charging'
+    Send-Tick -At 7500 -Percent 12 -State 'charging'
+    Send-Tick -At 7503 -Percent 9 -State 'weak'
+    Send-Run -From 7506 -To 7800 -Percent 9 -State 'charging'
+    Assert-Equal '' (Get-CardList) 'the 3 points were lost asleep, not on this charger'
+}
+
 Test-Case 'the slowest refresh setting is not mistaken for sleep' {
     Reset-Pill
     $script:config.RefreshInterval = 60000

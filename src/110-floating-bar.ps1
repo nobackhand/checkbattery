@@ -2205,6 +2205,7 @@ function Get-PowerWatch {
             Plugged = $plugged; Run = 0; RunSince = $Now
             SettledPlugged = $plugged; CycleRun = 0
             DrainSince = $null; LastPercent = $pct; HighPercent = $pct
+            JustWoke = $false
         }
     } else {
         $watch = $Previous.Clone()
@@ -2212,10 +2213,14 @@ function Get-PowerWatch {
         # here, in time and in charge lost. Read off the gap, not the resume
         # event, which can arrive after the first refresh. RunSince stays: a
         # night on the charger does end the warning cycle.
-        if ([math]::Abs(($Now - $watch.SeenAt).TotalSeconds) -gt $MaxGapSeconds) {
+        # The refresh after that one starts over too: the battery is read in the
+        # background, so the first answer after waking dates from before sleep.
+        $slept = [math]::Abs(($Now - $watch.SeenAt).TotalSeconds) -gt $MaxGapSeconds
+        if ($slept -or $watch.JustWoke) {
             $watch.DrainSince = $null
             $watch.LastPercent = -1
         }
+        $watch.JustWoke = $slept
         # Before the switch below, so a long run still counts when it ends
         if ($watch.Plugged -ne $watch.SettledPlugged -and
             [math]::Abs(($Now - $watch.RunSince).TotalSeconds) -ge 30) {
